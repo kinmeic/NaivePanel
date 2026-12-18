@@ -13,6 +13,7 @@ import (
 
 	"github.com/kinmeic/NaivePanel/internal/auth"
 	"github.com/kinmeic/NaivePanel/internal/config"
+	"github.com/kinmeic/NaivePanel/internal/maintenance"
 	"github.com/kinmeic/NaivePanel/internal/selfupdate"
 	"github.com/kinmeic/NaivePanel/internal/service"
 	"github.com/kinmeic/NaivePanel/internal/terminal"
@@ -24,6 +25,14 @@ var version = "dev"
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "maintenance-worker":
+			if len(os.Args) != 3 {
+				log.Fatal("缺少维护任务 ID")
+			}
+			if err := maintenance.RunWorker(os.Args[2]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "hash-password":
 			runHashPassword()
 			return

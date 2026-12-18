@@ -181,6 +181,9 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET "+bp+"/{$}", s.protect(s.handleDashboard))
 	s.mux.HandleFunc("GET "+bp+"/system/stats", s.protect(s.handleSystemStats))
+	s.mux.HandleFunc("GET "+bp+"/maintenance", s.protect(s.handleMaintenance))
+	s.mux.HandleFunc("GET "+bp+"/maintenance/status", s.protect(s.handleMaintenanceStatus))
+	s.mux.HandleFunc("POST "+bp+"/maintenance/{action}", s.protect(s.handleMaintenanceStart))
 
 	s.mux.HandleFunc("GET "+bp+"/cron", s.protect(s.handleCron))
 	s.mux.HandleFunc("GET "+bp+"/cron/new", s.protect(s.handleCronNew))

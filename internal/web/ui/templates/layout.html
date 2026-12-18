@@ -23,6 +23,7 @@
     <a href="{{.Base}}/fail2ban" class="{{if or (eq .Title "Fail2ban") (eq .Title "Fail2ban 配置")}}active{{end}}">{{icon "shield-check"}}<span>Fail2ban</span></a>
     <a href="{{.Base}}/terminal" class="{{if eq .Title "终端"}}active{{end}}">{{icon "terminal"}}<span>终端</span></a>
     <a href="{{.Base}}/geo" class="{{if eq .Title "Geo 数据文件"}}active{{end}}">{{icon "map"}}<span>Geo 数据</span></a>
+    <a href="{{.Base}}/maintenance" class="{{if eq .Title "系统运维"}}active{{end}}">{{icon "hard-drive-download"}}<span>系统运维</span></a>
     <a href="{{.Base}}/cron" class="{{if or (eq .Title "计划任务") (eq .Title "新建计划任务") (eq .Title "编辑计划任务")}}active{{end}}">{{icon "clock-3"}}<span>计划任务</span></a>
     <a href="{{.Base}}/logs" class="{{if eq .Title "操作日志"}}active{{end}}">{{icon "scroll-text"}}<span>操作日志</span></a>
     <a href="{{.Base}}/settings" class="{{if eq .Title "应用管理"}}active{{end}}">{{icon "package"}}<span>应用管理</span></a>

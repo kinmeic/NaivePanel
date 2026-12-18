@@ -449,3 +449,15 @@ body.auth { display: flex; min-height: 100vh; align-items: center; justify-conte
 .agent-skill-card form { margin-top: 14px; }
 #agent-override-rows input.mono { width: 100%; min-width: 360px; }
 #agent-mcp-rows .config-row-actions .btn + .btn { margin-left: 6px; }
+
+@media (min-width: 821px) {
+  .sidebar nav { overflow-y: auto; }
+}
+.maintenance-cards { margin: 16px 0; }
+.maintenance-cards .card { display: flex; flex-direction: column; min-width: 0; }
+.maintenance-cards .actions { margin: auto 0 0; padding-top: 14px; flex-wrap: wrap; }
+.maintenance-cards p { margin: 0 0 8px; }
+.maintenance-cards summary { cursor: pointer; color: var(--accent); }
+#maintenance button:disabled { cursor: not-allowed; opacity: .5; }
+#service-list { max-height: 240px; overflow: auto; overflow-wrap: anywhere; }
+#task-log:empty { display: none; }
