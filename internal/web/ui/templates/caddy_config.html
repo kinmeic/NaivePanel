@@ -3,10 +3,11 @@
   <a class="btn icon-btn" href="{{.Base}}/caddy" title="返回 Caddy" aria-label="返回 Caddy">{{icon "arrow-left"}}</a>
   <div>
     <h1>Caddy 配置编辑</h1>
-    <p class="muted">结构化区域与 Raw Caddyfile 双向同步，保存时仍会经过配置检查、备份和原子写入。</p>
+    <p class="muted">保存前会检查并备份配置。Raw 仅显示主 Caddyfile，导入站点的修改会写回来源文件。</p>
   </div>
 </div>
 
+{{if .Data.ImportError}}<div class="warning">{{.Data.ImportError}}</div>{{end}}
 {{if .Data.Error}}<div class="error">{{.Data.Error}}</div>{{end}}
 {{if .Data.Notice}}<div class="notice ok">{{.Data.Notice}}</div>{{end}}
 <div id="caddy-editor-error" class="error hidden" role="alert"></div>
@@ -16,6 +17,10 @@
   <input type="hidden" name="_csrf" value="{{.CSRF}}">
   <input type="hidden" name="editor_tab" id="caddy-editor-tab" value="{{.Data.ActiveTab}}">
 
+  <input type="hidden" name="imports" id="caddy-edits" value="{{.Data.Edits}}">
+  {{range .Data.Imports}}
+  <input type="hidden" data-caddy-import="{{.Name}}" data-revision="{{.Revision}}" value="{{.Content}}">
+  {{end}}
   <div class="config-tabs" role="tablist" aria-label="Caddy 配置区域">
     <button type="button" class="config-tab active" role="tab" aria-selected="true" aria-controls="caddy-panel-base" data-caddy-tab="base">base</button>
     <button type="button" class="config-tab" role="tab" aria-selected="false" aria-controls="caddy-panel-sites" data-caddy-tab="sites">sites</button>
@@ -40,13 +45,13 @@
     <div class="config-section-head">
       <div>
         <h2>站点</h2>
-        <p class="muted">仅列出当前主 Caddyfile 中直接定义的顶层站点块；import 引入的内容不会展开。</p>
+        <p class="muted">列出主文件和已保存的顶层 import 在站点目录中匹配的 .caddy 文件。新增站点写入主文件。</p>
       </div>
       <button type="button" class="btn" id="caddy-site-add">{{icon "plus"}}添加站点</button>
     </div>
     <div class="table-scroll">
       <table class="config-array-table caddy-sites-table">
-        <thead><tr><th>domain</th><th>操作</th></tr></thead>
+        <thead><tr><th>domain</th><th>来源文件</th><th>操作</th></tr></thead>
         <tbody id="caddy-sites-rows"></tbody>
       </table>
     </div>

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -623,4 +624,53 @@ func TestProtectedPostWritesSafeOperationLog(t *testing.T) {
 			t.Fatalf("operation log leaked %q: %s", secret, got)
 		}
 	}
+}
+
+func TestCaddyEditorImportedSites(t *testing.T) {
+	cfg := testConfig(t)
+	dir := t.TempDir()
+	cfg.Caddy.Bin = filepath.Join(dir, "missing-caddy")
+	cfg.Caddy.MainFile = filepath.Join(dir, "Caddyfile")
+	cfg.Caddy.SitesDir = filepath.Join(dir, "sites")
+	if err := os.Mkdir(cfg.Caddy.SitesDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	main := "import " + filepath.Join(cfg.Caddy.SitesDir, "*.caddy") + "\n"
+	if err := os.WriteFile(cfg.Caddy.MainFile, []byte(main), 0600); err != nil {
+		t.Fatal(err)
+	}
+	content := "# comment\na.example {\n respond \"A & B\"\n}\n\nb.example {\n respond old\n}\n"
+	if err := os.WriteFile(filepath.Join(cfg.Caddy.SitesDir, "multi.caddy"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(cfg, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	server.handleCaddyConfigGET(rec, httptest.NewRequest(http.MethodGet, "/manage-test/caddy/config", nil))
+	page := rec.Body.String()
+	for _, want := range []string{`data-caddy-import="multi.caddy"`, `data-revision="`, "a.example", "b.example", "A &amp; B", main} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %q in editor", want)
+		}
+	}
+	files, err := server.Caddy.ReadImports([]byte(main))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("read imports: %v, %v", files, err)
+	}
+	files[0].Content = strings.Replace(content, "respond old", "respond updated", 1)
+	payload, err := json.Marshal(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"config": {main}, "editor_tab": {"sites"}, "imports": {string(payload)}, "action": {"validate"}}
+	req := httptest.NewRequest(http.MethodPost, "/manage-test/caddy/config", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	server.handleCaddyConfigPOST(rec, req)
+	if !strings.Contains(rec.Body.String(), "respond updated") || !strings.Contains(rec.Body.String(), `data-initial-tab="sites"`) {
+		t.Fatal("validation lost the imported site draft")
+	}
+
 }

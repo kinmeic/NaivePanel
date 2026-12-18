@@ -143,3 +143,28 @@ func hasGlobalBlock(head string) bool {
 	}
 	return false
 }
+
+// TopLevelImports indexes simple file imports by zero-based line number.
+// Imports inside sites and named snippets contain directives, not sites.
+func TopLevelImports(lines []string) map[int]string {
+	imports := make(map[int]string)
+	depth := 0
+	for i, line := range lines {
+		line = stripComment(line)
+		fields, err := splitTokens(line)
+		if err != nil || len(fields) == 0 {
+			continue
+		}
+		if depth == 0 && len(fields) == 2 && fields[0] == "import" {
+			imports[i] = strings.Trim(fields[1], "`")
+			continue
+		}
+		if line == "}" && depth > 0 {
+			depth--
+		}
+		if line == "{" || strings.HasSuffix(line, " {") || strings.HasSuffix(line, "\t{") {
+			depth++
+		}
+	}
+	return imports
+}

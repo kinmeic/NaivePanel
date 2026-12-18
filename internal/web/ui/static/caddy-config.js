@@ -21,6 +21,36 @@
   var rawDirty = false;
   var parts = [];
   var editingPart = null;
+  var editsField = document.getElementById("caddy-edits");
+  var edits = new Map();
+  var imported = [];
+  var importWarnings = [];
+
+  JSON.parse(editsField.value || "[]").forEach(function (file) {
+    edits.set(file.Name, file);
+  });
+  document.querySelectorAll("[data-caddy-import]").forEach(function (input) {
+    var name = input.dataset.caddyImport;
+    var draft = edits.get(name);
+    try {
+      imported.push({
+        name: name,
+        revision: draft ? draft.Revision : input.dataset.revision,
+        parts: parseCaddyfile(draft ? draft.Content : input.value)
+      });
+    } catch (error) {
+      importWarnings.push(name + " 无法结构化编辑：" + error.message);
+    }
+  });
+
+  function syncFile(file) {
+    if (!file.name) return syncRaw();
+    edits.set(file.name, {
+      Name: file.name, Revision: file.revision,
+      Content: file.parts.map(function (part) { return part.raw; }).join("")
+    });
+    editsField.value = JSON.stringify(Array.from(edits.values()));
+  }
 
   var SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide">';
   var EDIT_SVG = SVG_OPEN +
@@ -53,6 +83,7 @@
 
   function classifyBlock(header) {
     if (header === "") return "base";
+    if (/^import\s/.test(header)) return "other";
     if (/^\([^\r\n]+\)$/.test(header)) return "other";
     return "site";
   }
@@ -158,8 +189,10 @@
     }).length;
     var messages = [];
     if (snippets) messages.push(snippets + " 个 snippet/其他顶层块");
-    if (directives) messages.push("import 或其他顶层文本");
-    showMessage(editorWarning, messages.length ? "以下内容会原样保留，但不在结构化区域展示：" + messages.join("、") + "。" : "");
+    if (directives) messages.push("import 指令及其他顶层文本");
+    var warnings = importWarnings.slice();
+    if (messages.length) warnings.push("请在 Raw 中编辑" + messages.join("、") + "。");
+    showMessage(editorWarning, warnings.join(" "));
   }
 
   function renderBase() {
@@ -184,15 +217,18 @@
 
   function renderSites() {
     siteRows.textContent = "";
-    var sites = parts.map(function (part, partIndex) {
-      return { part: part, partIndex: partIndex };
-    }).filter(function (entry) { return entry.part.type === "site"; });
+    var sites = [];
+    [{ parts: parts }].concat(imported).forEach(function (file) {
+      file.parts.forEach(function (part, partIndex) {
+        if (part.type === "site") sites.push({ file: file, part: part, partIndex: partIndex });
+      });
+    });
     if (sites.length === 0) {
       var emptyRow = document.createElement("tr");
       var emptyCell = document.createElement("td");
-      emptyCell.colSpan = 2;
+      emptyCell.colSpan = 3;
       emptyCell.className = "config-empty-cell";
-      emptyCell.textContent = "当前主 Caddyfile 中没有直接定义的站点";
+      emptyCell.textContent = "未找到可编辑的站点块";
       emptyRow.appendChild(emptyCell);
       siteRows.appendChild(emptyRow);
       return;
@@ -204,18 +240,22 @@
       domainCell.className = "caddy-site-domain";
       domainCell.textContent = entry.part.header;
       row.appendChild(domainCell);
+      var source = document.createElement("td");
+      source.textContent = entry.file.name || "Caddyfile";
+      if (edits.has(entry.file.name)) source.textContent += "（未保存）";
+      row.appendChild(source);
 
       var actionCell = document.createElement("td");
       actionCell.className = "config-row-actions";
       var actions = document.createElement("div");
       actions.className = "site-action-buttons";
       actions.appendChild(makeActionButton("编辑 " + siteLabel(entry.part, index), "btn icon-btn", EDIT_SVG, function () {
-        openSiteDialog(entry.partIndex);
+        openSiteDialog(entry);
       }));
       actions.appendChild(makeActionButton("删除 " + siteLabel(entry.part, index), "danger icon-btn", TRASH_SVG, function () {
         if (!confirm("确定删除站点“" + siteLabel(entry.part, index) + "”？")) return;
-        parts.splice(entry.partIndex, 1);
-        syncRaw();
+        entry.file.parts.splice(entry.partIndex, 1);
+        syncFile(entry.file);
         renderSites();
       }));
       actionCell.appendChild(actions);
@@ -275,10 +315,11 @@
     syncRaw();
   }
 
-  function openSiteDialog(partIndex) {
-    editingPart = partIndex;
-    var part = partIndex === null ? null : parts[partIndex];
+  function openSiteDialog(entry) {
+    editingPart = entry;
+    var part = entry && entry.part;
     siteDialogTitle.textContent = part ? "编辑站点" : "添加站点";
+    if (entry && entry.file.name) siteDialogTitle.textContent += " · " + entry.file.name;
     siteDomain.value = part ? part.header : "";
     siteBlock.value = part ? part.block : "{\n\t\n}";
     showMessage(siteDialogError, "");
@@ -321,9 +362,13 @@
       parsedSite.raw = domain + " " + block;
       parsedSite.header = domain;
       parsedSite.block = block;
-      if (editingPart === null) appendSite(parsedSite);
-      else parts[editingPart] = parsedSite;
-      syncRaw();
+      if (editingPart === null) {
+        appendSite(parsedSite);
+        syncRaw();
+      } else {
+        editingPart.file.parts[editingPart.partIndex] = parsedSite;
+        syncFile(editingPart.file);
+      }
       renderSites();
       siteDialog.close();
       editingPart = null;

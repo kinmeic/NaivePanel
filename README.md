@@ -7,7 +7,7 @@ BypassCore 分流核心、AgentCore AI 服务、Cloudflare WARP 与 Geo 数据�
 
 ## 功能
 
-- **Caddy 运维**：服务控制（启动 / 停止 / 重启 / 自启 / 重载）+ 主 Caddyfile 纯文本编辑；
+- **Caddy 运维**：服务控制（启动 / 停止 / 重启 / 自启 / 重载）+ 主 Caddyfile 与导入站点配置编辑；
   支持调用 `caddy fmt` 格式化、独立配置检查，以及检查 → 备份 → 原子保存
 - **系统监控**：仪表盘实时展示 CPU、内存、磁盘容量与 I/O、网络实时带宽与按服务器本地自然月重置的累计流量
 - **计划任务**：Web 管理 5 字段 Cron 任务，支持备份/日志清理模板、启停、立即运行与执行日志；
@@ -33,8 +33,10 @@ BypassCore 分流核心、AgentCore AI 服务、Cloudflare WARP 与 Geo 数据�
 
 月流量状态保存在面板配置旁的 `config.yaml.monthly-traffic.json`。升级后首次采样作为本月起点，之后每 30 秒采样并持久化；跨月首次采样将累计值归零。短暂关机或采样间隔跨过月界时无法恢复未采样的流量。
 
-Caddy 编辑器只维护 `caddy.main_file` 指向的主 Caddyfile；该文件导入的其他片段仍由 Caddy
-正常加载，但不会被拼接进编辑器，避免保存主文件时意外改写外部配置。
+Caddy 编辑器的 **sites** 页列出主文件内的站点，以及已保存的顶层 `import` 直接引用的
+`caddy.sites_dir` 下的普通 `.caddy` 文件中的站点。例如 `import /etc/caddy/sites/*.caddy`
+或 `import sites/*.caddy`。编辑已有站点时，修改会写回来源文件。新增站点写入主文件。
+**Raw** 只显示主 Caddyfile。修改导入规则后，保存并重新打开编辑器即可刷新站点列表。
 
 Fail2ban 页在刷新按钮左侧提供“编辑配置”，配置编辑页只维护 `/etc/fail2ban/jail.d/zz-naivepanel.local`，
 不会改写现有 `jail.conf`、`jail.local` 或其他 jail 文件。首次显示的是未保存的示例：
@@ -184,7 +186,7 @@ sudo chmod 600 /etc/naivepanel/config.yaml
 ```
 
 > - `caddy.bin` 取服务器上实际的 caddy 路径；`main_file` / `sites_dir` 按你的布局调整。
-> - 面板的 Caddy 编辑器只读写 `main_file`；`sites_dir` 中的导入片段不会显示或改写。
+> - 仅在 `sites_dir` 内展开直接导入的站点文件，跳过符号链接和嵌套导入。
 
 ```bash
 # 4. 主 Caddyfile 导入片段目录（已有 import 行则跳过，不要覆盖现有配置）

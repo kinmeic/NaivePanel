@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/kinmeic/NaivePanel/internal/config"
@@ -272,9 +273,12 @@ func (m *Manager) FormatConfig(content []byte) ([]byte, error) {
 // configuration. The temporary file lives beside the real Caddyfile and the
 // command runs from that directory so relative import paths keep their normal
 // meaning.
-func (m *Manager) ValidateConfig(content []byte) error {
+func (m *Manager) ValidateConfig(content []byte, edits ...ImportedFile) error {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
+	if len(edits) > 0 {
+		return m.checkImports(content, edits, false)
+	}
 	return m.validateContent(content)
 }
 
@@ -325,9 +329,12 @@ func (m *Manager) validateContent(content []byte) error {
 // SaveConfig validates, backs up and atomically replaces the main Caddyfile.
 // It intentionally does not reload the service; operators can review the
 // saved file and use the explicit "重载配置" control when ready.
-func (m *Manager) SaveConfig(content []byte) error {
+func (m *Manager) SaveConfig(content []byte, edits ...ImportedFile) error {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
+	if len(edits) > 0 {
+		return m.checkImports(content, edits, true)
+	}
 	if err := m.validateContent(content); err != nil {
 		return err
 	}
@@ -345,29 +352,48 @@ func (m *Manager) SaveConfig(content []byte) error {
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	name, err := stageFile(path, data, mode)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
 	defer os.Remove(name)
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
 	return os.Rename(name, path)
+}
+
+// Keep ownership and permissions when replacing a root:caddy snippet.
+func stageFile(path string, data []byte, mode os.FileMode) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".naivepanel-stage-*")
+	if err != nil {
+		return "", err
+	}
+	name := tmp.Name()
+	if info != nil && info.Mode().IsRegular() {
+		mode = info.Mode().Perm()
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			err = tmp.Chown(int(stat.Uid), int(stat.Gid))
+		}
+	}
+	if err == nil {
+		_, err = tmp.Write(data)
+	}
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 // backup snapshots the current live config into a timestamped folder under
