@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func TestReleaseChecksumAndExtraction(t *testing.T) {
+func TestReleaseChecksum(t *testing.T) {
 	var compressed bytes.Buffer
 	gz := gzip.NewWriter(&compressed)
 	tarWriter := tar.NewWriter(gz)
@@ -37,10 +37,6 @@ func TestReleaseChecksumAndExtraction(t *testing.T) {
 	got, err := expectedSum([]byte(hex.EncodeToString(digest[:])+"  "+name+"\n"), name)
 	if err != nil || got != hex.EncodeToString(digest[:]) {
 		t.Fatalf("checksum=%q err=%v", got, err)
-	}
-	binary, example, err := extractArchive(compressed.Bytes())
-	if err != nil || string(binary) != "binary" || !strings.Contains(string(example), "server") {
-		t.Fatalf("extract binary=%q example=%q err=%v", binary, example, err)
 	}
 	if _, err := expectedSum([]byte("bad  other.tar.gz"), name); err == nil {
 		t.Fatal("expected missing checksum error")

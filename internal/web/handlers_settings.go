@@ -24,6 +24,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{
 		"Version":     s.Version,
+		"Caddy":       selfupdate.InspectCaddy(s.Cfg.Caddy.Bin),
+		"CaddyBin":    s.Cfg.Caddy.Bin,
 		"ServerAlias": s.Cfg.GetServerAlias(),
 		"AutoUpdate":  s.Cfg.SelfUpdateEnabled(),
 		"Geo":         s.Cfg.GeoSnapshot(),
@@ -34,9 +36,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"ConfigPath": s.Cfg.BypassCore.ConfigPath,
 		},
 		"Agent": map[string]any{
-			"Installed": s.Agent.Installed(),
-			"Version": s.Agent.VersionTag(),
-			"BinPath": s.Cfg.AgentCore.BinPath,
+			"Installed":  s.Agent.Installed(),
+			"Version":    s.Agent.VersionTag(),
+			"BinPath":    s.Cfg.AgentCore.BinPath,
 			"ConfigPath": s.Cfg.AgentCore.ConfigPath,
 		},
 	}
@@ -308,4 +310,46 @@ func (s *Server) handleSelfUpdate(w http.ResponseWriter, r *http.Request) {
 		s.setFlash(w, "未知操作")
 	}
 	s.redirect(w, r, "/settings")
+}
+
+func (s *Server) handleCaddyUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	rel, err := selfupdate.LatestCaddy(s.Cfg.GeoSnapshot().Mirror)
+	if err != nil {
+		s.setFlash(w, "检查 Caddy 更新失败: "+err.Error())
+	} else {
+		_, msg := selfupdate.InspectCaddy(s.Cfg.Caddy.Bin).UpdateStatus(rel.TagName)
+		s.setFlash(w, "forwardproxy 最新发布 "+rel.TagName+"。"+msg)
+	}
+	s.redirect(w, r, "/settings")
+}
+
+func (s *Server) handleCaddyUpdate(w http.ResponseWriter, r *http.Request) {
+	op, started, err := s.beginServiceWork("caddy", "正在检查 Caddy 版本", func(id string) {
+		rel, err := selfupdate.LatestCaddy(s.Cfg.GeoSnapshot().Mirror)
+		if err != nil {
+			s.finishServiceOperation(id, "caddy", false, "查询发布失败: "+err.Error())
+			return
+		}
+		s.caddyMu.Lock()
+		defer s.caddyMu.Unlock()
+		if selfupdate.InspectCaddy(s.Cfg.Caddy.Bin).Tag == rel.TagName {
+			s.finishServiceOperation(id, "caddy", true, "已是最新版本 "+rel.TagName)
+			return
+		}
+		s.updateServiceOperation(id, "running", "正在下载并校验 "+rel.TagName+"，随后重启 Caddy", false, false)
+		if err := rel.UpdateCaddy(s.Cfg.Caddy.Bin, s.Cfg.Caddy.MainFile); err != nil {
+			s.finishServiceOperation(id, "caddy", false, err.Error())
+			return
+		}
+		s.finishServiceOperation(id, "caddy", true, "已更新到 "+rel.TagName)
+	})
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if !started {
+		http.Error(w, "Caddy 正在执行其他操作", http.StatusConflict)
+		return
+	}
+	s.respondServiceOperation(w, r, op, "/settings")
 }

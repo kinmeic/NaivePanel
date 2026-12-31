@@ -211,8 +211,9 @@ type Limiter struct {
 const maxLimiterEntries = 10000
 
 type failRec struct {
-	count     int
-	lockUntil time.Time
+	count   int
+	expires time.Time
+	locked  bool
 }
 
 // NewLimiter creates a limiter: maxFails consecutive failures lock the key
@@ -229,23 +230,21 @@ func (l *Limiter) Allow(key string) bool {
 	if rec == nil {
 		return true
 	}
-	if !rec.lockUntil.IsZero() && time.Now().Before(rec.lockUntil) {
-		return false
-	}
-	if !rec.lockUntil.IsZero() {
+	if !time.Now().Before(rec.expires) {
 		delete(l.fails, key)
+		return true
 	}
-	return true
+	return !rec.locked
 }
 
 // Fail records one failed attempt.
 func (l *Limiter) Fail(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.fails) >= maxLimiterEntries {
+	if l.fails[key] == nil && len(l.fails) >= maxLimiterEntries {
 		l.sweepLocked()
 	}
-	if len(l.fails) >= maxLimiterEntries {
+	if l.fails[key] == nil && len(l.fails) >= maxLimiterEntries {
 		return // map still full and nothing expired: drop the new key
 	}
 	rec := l.fails[key]
@@ -253,9 +252,10 @@ func (l *Limiter) Fail(key string) {
 		rec = &failRec{}
 		l.fails[key] = rec
 	}
+	rec.expires = time.Now().Add(l.lockFor)
 	rec.count++
 	if rec.count >= l.maxFails {
-		rec.lockUntil = time.Now().Add(l.lockFor)
+		rec.locked = true
 		rec.count = 0
 	}
 }
@@ -264,7 +264,7 @@ func (l *Limiter) Fail(key string) {
 func (l *Limiter) sweepLocked() {
 	now := time.Now()
 	for k, rec := range l.fails {
-		if !rec.lockUntil.IsZero() && now.After(rec.lockUntil) {
+		if !now.Before(rec.expires) {
 			delete(l.fails, k)
 		}
 	}

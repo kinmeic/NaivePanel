@@ -3,11 +3,6 @@
 package selfupdate
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kinmeic/NaivePanel/internal/release"
 )
 
 const repoAPI = "https://api.github.com/repos/kinmeic/NaivePanel/releases/latest"
@@ -45,7 +42,11 @@ type Release struct {
 // Latest queries GitHub for the newest NaivePanel release. mirror optionally
 // prefixes asset URLs (e.g. a GitHub proxy like https://ghproxy.net).
 func Latest(mirror string) (*Release, error) {
-	req, err := http.NewRequest(http.MethodGet, repoAPI, nil)
+	return latest(repoAPI, mirror)
+}
+
+func latest(api, mirror string) (*Release, error) {
+	req, err := http.NewRequest(http.MethodGet, api, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +65,11 @@ func Latest(mirror string) (*Release, error) {
 		return nil, err
 	}
 	if mirror != "" {
+		// Keep checksums independent of the configured mirror.
 		for i := range rel.Assets {
+			if rel.Assets[i].Name == "SHA256SUMS" {
+				continue
+			}
 			rel.Assets[i].URL = strings.TrimSuffix(mirror, "/") + "/" +
 				strings.TrimPrefix(rel.Assets[i].URL, "https://")
 		}
@@ -138,68 +143,18 @@ func Apply(mirror string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("查询 release 失败: %w", err)
 	}
-	var binURL, sumsURL string
-	for _, a := range rel.Assets {
-		switch a.Name {
-		case want:
-			binURL = a.URL
-		case "SHA256SUMS":
-			sumsURL = a.URL
-		}
-	}
-	if binURL == "" {
-		return "", fmt.Errorf("release %s 中没有 %s", rel.TagName, want)
-	}
-	if sumsURL == "" {
-		return "", fmt.Errorf("release %s 缺少 SHA256SUMS 校验文件，中止更新", rel.TagName)
-	}
-	sums, err := fetchBytes(sumsURL)
-	if err != nil {
-		return "", fmt.Errorf("下载 SHA256SUMS 失败: %w", err)
-	}
-	digest, err := sha256ForAsset(sums, want)
+	tmp, err := rel.stage(want, exe, "naivepanel")
 	if err != nil {
 		return "", err
 	}
-	newBin, err := downloadVerified(binURL, digest)
-	if err != nil {
+	defer os.Remove(tmp)
+	if out, err := exec.Command(tmp, "version").Output(); err != nil || strings.TrimSpace(string(out)) != "naivepanel "+rel.TagName {
+		return "", fmt.Errorf("面板版本自检失败")
+	}
+	if err = os.Rename(tmp, exe); err != nil {
 		return "", err
-	}
-	defer os.Remove(newBin)
-
-	// Smoke check the fresh binary before it replaces the running one.
-	if out, err := exec.Command(newBin, "version").CombinedOutput(); err != nil {
-		return "", fmt.Errorf("新二进制自检失败，已中止更新: %v: %s", err, strings.TrimSpace(string(out)))
-	}
-	// Atomic replace: copy into a same-dir temp then rename over the live
-	// binary — rename across filesystems (/tmp → /usr) would fail.
-	tmp := exe + ".new"
-	if err := copyFile(newBin, tmp, 0755); err != nil {
-		return "", fmt.Errorf("替换二进制失败: %w", err)
-	}
-	if err := os.Rename(tmp, exe); err != nil {
-		os.Remove(tmp)
-		return "", fmt.Errorf("替换二进制失败: %w", err)
 	}
 	return rel.TagName, nil
-}
-
-func copyFile(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(dst)
-		return err
-	}
-	return out.Close()
 }
 
 // RestartSelf restarts the panel through the available service manager so the
@@ -241,60 +196,30 @@ func sha256ForAsset(sums []byte, filename string) (string, error) {
 	return "", fmt.Errorf("SHA256SUMS 中找不到 %s 的校验值", filename)
 }
 
-// downloadVerified fetches the tarball, checks its sha256, and extracts the
-// naivepanel binary into a temp file (0755). Caller removes it.
-func downloadVerified(url, wantHex string) (string, error) {
-	resp, err := httpClient.Get(url)
+func (rel *Release) stage(want, exe, name string) (string, error) {
+	var binURL, sumsURL string
+	for _, a := range rel.Assets {
+		switch a.Name {
+		case want:
+			binURL = a.URL
+		case "SHA256SUMS":
+			sumsURL = a.URL
+		}
+	}
+	if binURL == "" {
+		return "", fmt.Errorf("release %s 中没有 %s", rel.TagName, want)
+	}
+	if sumsURL == "" {
+		return "", fmt.Errorf("release %s 缺少 SHA256SUMS 校验文件，中止更新", rel.TagName)
+	}
+	sums, err := fetchBytes(sumsURL)
 	if err != nil {
-		return "", fmt.Errorf("下载失败: %w", err)
+		return "", fmt.Errorf("下载 SHA256SUMS 失败: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("下载返回 %d", resp.StatusCode)
-	}
-	// 压缩包体积上限，防异常大包耗尽磁盘。
-	blob, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+	digest, err := sha256ForAsset(sums, want)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(blob)
-	if got := hex.EncodeToString(sum[:]); got != wantHex {
-		return "", fmt.Errorf("SHA256 校验失败（期望 %s，实际 %s），已中止更新", wantHex, got)
-	}
-	gz, err := gzip.NewReader(bytes.NewReader(blob))
-	if err != nil {
-		return "", err
-	}
-	tr := tar.NewReader(gz)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			return "", fmt.Errorf("压缩包内未找到 naivepanel 二进制")
-		}
-		if err != nil {
-			return "", err
-		}
-		if hdr.Typeflag != tar.TypeReg || filepath.Base(hdr.Name) != "naivepanel" {
-			continue
-		}
-		tmp, err := os.CreateTemp("", "naivepanel-update-*")
-		if err != nil {
-			return "", err
-		}
-		// 解压上限，防 gzip bomb。
-		if _, err := io.Copy(tmp, io.LimitReader(tr, 512<<20)); err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-			return "", err
-		}
-		if err := tmp.Close(); err != nil {
-			os.Remove(tmp.Name())
-			return "", err
-		}
-		if err := os.Chmod(tmp.Name(), 0755); err != nil {
-			os.Remove(tmp.Name())
-			return "", err
-		}
-		return tmp.Name(), nil
-	}
+	tmp, _, err := release.Stage(httpClient, binURL, digest, exe, name, "")
+	return tmp, err
 }

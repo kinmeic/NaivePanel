@@ -1,12 +1,7 @@
 package agentcore
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +15,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kinmeic/NaivePanel/internal/release"
 
 	"github.com/kinmeic/NaivePanel/internal/config"
 	"gopkg.in/yaml.v3"
@@ -87,7 +84,11 @@ func LatestRelease(mirror string) (*Release, error) {
 		return nil, errors.New("release 版本号异常")
 	}
 	if mirror != "" {
+		// Keep checksums independent of the configured mirror.
 		for i := range rel.Assets {
+			if rel.Assets[i].Name == "SHA256SUMS" {
+				continue
+			}
 			rel.Assets[i].URL = strings.TrimSuffix(mirror, "/") + "/" + strings.TrimPrefix(rel.Assets[i].URL, "https://")
 		}
 	}
@@ -127,43 +128,6 @@ func expectedSum(content []byte, name string) (string, error) {
 	}
 	return "", fmt.Errorf("SHA256SUMS 缺少 %s", name)
 }
-func extractArchive(blob []byte) ([]byte, []byte, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(blob))
-	if err != nil {
-		return nil, nil, err
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	var binary, example []byte
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if h.Typeflag != tar.TypeReg {
-			continue
-		}
-		switch filepath.Base(h.Name) {
-		case "agent-core":
-			binary, err = io.ReadAll(io.LimitReader(tr, (128<<20)+1))
-		case "agent-core.yaml":
-			example, err = io.ReadAll(io.LimitReader(tr, (1<<20)+1))
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	if len(binary) == 0 || len(binary) > 128<<20 {
-		return nil, nil, errors.New("压缩包缺少有效的 agent-core 二进制")
-	}
-	if len(example) > 1<<20 {
-		return nil, nil, errors.New("示例配置过大")
-	}
-	return binary, example, nil
-}
 func (m *Manager) Install(mirror string) (string, error) {
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
 		return "", errors.New("仅支持 Linux amd64/arm64")
@@ -197,18 +161,6 @@ func (m *Manager) Install(mirror string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	blob, err := fetch(assetURL, 256<<20)
-	if err != nil {
-		return "", err
-	}
-	actual := sha256.Sum256(blob)
-	if hex.EncodeToString(actual[:]) != wantHash {
-		return "", errors.New("安装包 SHA256 校验失败")
-	}
-	binary, example, err := extractArchive(blob)
-	if err != nil {
-		return "", err
-	}
 	if err = m.ensureUserAndDirs(); err != nil {
 		return "", err
 	}
@@ -216,11 +168,8 @@ func (m *Manager) Install(mirror string) (string, error) {
 	if err = os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		return "", err
 	}
-	tmp := dest + ".new"
-	if err = os.WriteFile(tmp, binary, 0755); err != nil {
-		return "", err
-	}
-	if err = os.Chmod(tmp, 0755); err != nil {
+	tmp, example, err := release.Stage(client, assetURL, wantHash, dest, "agent-core", "agent-core.yaml")
+	if err != nil {
 		return "", err
 	}
 	defer os.Remove(tmp)

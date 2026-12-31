@@ -15,7 +15,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
           check-latest: true
 
       - uses: actions/setup-node@v4
@@ -24,6 +24,7 @@ jobs:
 
       - name: Vet & test
         run: |
+          bash -n install.sh
           go vet ./...
           go test ./...
           node --test internal/web/testdata/*.test.cjs

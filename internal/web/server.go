@@ -278,6 +278,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST "+bp+"/settings/totp/setup", s.protect(s.handleTOTPSetup))
 	s.mux.HandleFunc("POST "+bp+"/settings/totp/confirm", s.protect(s.handleTOTPConfirm))
 	s.mux.HandleFunc("POST "+bp+"/settings/totp/disable", s.protect(s.handleTOTPDisable))
+	s.mux.HandleFunc("POST "+bp+"/settings/caddy/check", s.protect(s.handleCaddyUpdateCheck))
+	s.mux.HandleFunc("POST "+bp+"/settings/caddy/update", s.protect(s.handleCaddyUpdate))
 	s.mux.HandleFunc("POST "+bp+"/settings/selfupdate", s.protect(s.handleSelfUpdate))
 	s.mux.HandleFunc("POST "+bp+"/settings/selfupdate/check", s.protect(s.handleSelfUpdateCheck))
 }

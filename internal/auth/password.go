@@ -38,12 +38,15 @@ func HashPassword(password string) (string, error) {
 func VerifyPassword(password, phc string) bool {
 	parts := strings.Split(phc, "$")
 	// "$argon2id$v=19$m=...,t=...,p=...$salt$key" splits to 6 fields.
-	if len(parts) != 6 || parts[1] != "argon2id" {
+	if len(parts) != 6 || parts[0] != "" || parts[2] != "v=19" || parts[1] != "argon2id" {
 		return false
 	}
 	var memory, time uint32
 	var threads uint8
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &time, &threads); err != nil {
+		return false
+	}
+	if memory < 8*uint32(threads) || memory > 256*1024 || threads == 0 || threads > 32 || time == 0 || time > 10 {
 		return false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
@@ -52,6 +55,9 @@ func VerifyPassword(password, phc string) bool {
 	}
 	want, err := base64.RawStdEncoding.DecodeString(parts[5])
 	if err != nil {
+		return false
+	}
+	if len(salt) < 8 || len(want) != argonKeyLen {
 		return false
 	}
 	got := argon2.IDKey([]byte(password), salt, time, memory, threads, uint32(len(want)))

@@ -5,10 +5,7 @@ set -euo pipefail
 
 # ============ 可调参数 ============
 # Go 版本：跟随最新稳定版，避免旧版标准库漏洞（Caddy v2.11.7 要求 go >= 1.26.0）
-GO_VERSION="${NAIVEPANEL_GO_VERSION:-1.27.3}"
-# 钉住的 Caddy 版本：v2.11.7 是当前最新稳定版，已覆盖迄今全部公开发布的安全公告
-# （GHSA-6365-7ppr-5r92、CVE-2026-55458、CVE-2026-52844/52845/52846、CVE-2026-45692、
-# CVE-2026-45135、CVE-2026-30851/30852、CVE-2026-27585~27590 等，修复版本均 <= v2.11.5）。
+GO_VERSION="${NAIVEPANEL_GO_VERSION:-1.27.5}"
 # 实测 v2.11.7 + 下面的 forwardproxy naive 提交编译通过，含 http.handlers.forward_proxy。
 # 升级前先本地试编译再改（可用环境变量 NAIVEPANEL_CADDY_VERSION 临时覆盖）。
 CADDY_PIN="${NAIVEPANEL_CADDY_VERSION:-v2.11.7}"
@@ -291,13 +288,13 @@ fetch_go_sha256() {
   # 注意：https://go.dev/dl/<file>.sha256 会返回 HTTP 200 的 HTML（go-import 重定向页），
   # curl -f 不会报错，必须校验格式；真正的 .sha256 文件由 dl.google.com 提供。
   local tarball="$1" sha json
-  if sha="$(curl -fsSL --retry 3 --retry-delay 2 "https://dl.google.com/go/${tarball}.sha256" 2>/dev/null)"; then
+  if sha="$(curl --proto '=https' -fsSL --retry 3 --retry-delay 2 "https://dl.google.com/go/${tarball}.sha256" 2>/dev/null)"; then
     sha="$(printf '%s' "$sha" | tr -d '[:space:]')"
     [[ "$sha" =~ ^[0-9a-fA-F]{64}$ ]] && { printf '%s' "$sha"; return 0; }
   fi
   # 兜底：解析官方 JSON 清单（不依赖 python3 / jq）：先压平换行，再按对象 "{" 切分，
   # 使同一发布包的 filename 与 sha256 落在同一行
-  if json="$(curl -fsSL --retry 3 --retry-delay 2 "https://go.dev/dl/?mode=json&include=all" 2>/dev/null)"; then
+  if json="$(curl --proto '=https' -fsSL --retry 3 --retry-delay 2 "https://go.dev/dl/?mode=json&include=all" 2>/dev/null)"; then
     sha="$(printf '%s' "$json" | tr -d '\n\r' | tr '{' '\n' \
       | grep -F "\"filename\": \"${tarball}\"" \
       | grep -o '"sha256"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]\{64\}"' | head -n1 | cut -d'"' -f4)"
@@ -309,13 +306,13 @@ fetch_go_sha256() {
 install_go() {
   info "下载并安装 Go ${GO_VERSION} (${GO_ARCH})..."
   local tarball="go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"
-  local tmp_tar="/tmp/${tarball}"
+  local tmp_tar="$INSTALL_TMP_DIR/go.tar.gz"
   local go_sha
   # 先取校验值再下载，避免白下载；取不到就中止（不跳过校验）
   go_sha="$(fetch_go_sha256 "$tarball")" \
     || die "无法获取 Go ${GO_VERSION} 官方 SHA256（网络受限？请检查出网 DNS/代理后重试）"
-  curl -fsSL --retry 3 --retry-delay 2 "https://dl.google.com/go/${tarball}" -o "$tmp_tar" \
-    || curl -fsSL --retry 3 --retry-delay 2 "https://go.dev/dl/${tarball}" -o "$tmp_tar" \
+  curl --proto '=https' -fsSL --retry 3 --retry-delay 2 "https://dl.google.com/go/${tarball}" -o "$tmp_tar" \
+    || curl --proto '=https' -fsSL --retry 3 --retry-delay 2 "https://go.dev/dl/${tarball}" -o "$tmp_tar" \
     || die "Go 安装包下载失败: ${tarball}"
   [[ -s "$tmp_tar" ]] || die "Go 安装包为空: ${tmp_tar}"
   echo "${go_sha}  ${tmp_tar}" | sha256sum -c - >/dev/null \
@@ -338,7 +335,7 @@ if command -v caddy >/dev/null || dpkg -l caddy 2>/dev/null | grep -q '^ii'; the
   CADDY_FOUND=1
   CADDY_PATH="$(command -v caddy || true)"
   if [[ -n "$CADDY_PATH" ]] \
-    && "$CADDY_PATH" list-modules 2>/dev/null | grep -qx 'http.handlers.forward_proxy'; then
+    && "$CADDY_PATH" list-modules 2>/dev/null | grep -x 'http.handlers.forward_proxy' >/dev/null; then
     CADDY_HAS_FP=1
   fi
 fi
@@ -349,8 +346,8 @@ if [[ "$CADDY_HAS_FP" -eq 1 ]]; then
   CADDY_CUR_VER="$("$CADDY_PATH" version 2>/dev/null | awk '{print $1}')"
   info "现有版本: ${CADDY_CUR_VER:-未知}（脚本钉住: ${CADDY_PIN}）"
   [[ "$CADDY_CUR_VER" == "$CADDY_PIN" ]] \
-    || warn "版本与脚本钉住的不一致；如需对齐，请选 1 重新编译"
-  echo "  1) 重新编译定制 Caddy（覆盖现有二进制，可选）"
+    || warn "版本与脚本钉住的不一致；如需对齐，请选 1 安装定制版"
+  echo "  1) 安装定制 Caddy（覆盖现有二进制，可选）"
   echo "  2) 跳过 Caddy 安装，直接部署面板（默认，保留现有二进制）"
   echo "  3) 中止安装"
   read -rp "请选择 [2]: " CADDY_DECISION
@@ -384,7 +381,7 @@ fi
 # 跳过编译的前提：现有 caddy 必须由 systemd 托管，否则后续 reload/restart 无从谈起
 if [[ "$CADDY_DECISION" == "skip" ]] && ! systemctl cat caddy >/dev/null 2>&1; then
   warn "现有 caddy 没有 systemd 服务单元（systemctl cat caddy 为空）"
-  echo "  1) 改为重新编译定制 Caddy（按官方 unit 注册服务）"
+  echo "  1) 改为安装定制 Caddy（按官方 unit 注册服务）"
   echo "  2) 中止安装"
   read -rp "请选择 [1]: " NO_UNIT_DECISION
   case "${NO_UNIT_DECISION:-1}" in
@@ -413,7 +410,58 @@ if [[ "$PANEL_INSTALL_METHOD" == "source" && ! -f "${SCRIPT_DIR}/go.mod" ]]; the
 fi
 
 # 只有源码构建面板或编译定制 Caddy 时才需要 Go。
-if [[ "$PANEL_INSTALL_METHOD" == "source" || "$CADDY_DECISION" != "skip" ]]; then
+INSTALL_TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$INSTALL_TMP_DIR"' EXIT
+
+download_caddy_release() {
+  local repo="https://github.com/kinmeic/forwardproxy/releases"
+  local latest tag asset="caddy-linux-${ARCH}.tar.gz" base checksum
+  local dir="$INSTALL_TMP_DIR"
+  latest="$(curl --proto '=https' -fsSL --retry 3 -o /dev/null -w '%{url_effective}' "$repo/latest")"
+  tag="${latest##*/}"
+  [[ "$latest" == "$repo/tag/$tag" && "$tag" =~ ^v2\.[0-9]+\.[0-9]+-naive\.[0-9]+$ ]] || die "无法识别 forwardproxy Release 版本"
+  CADDY_RELEASE_TAG="$tag"
+  CADDY_PIN="${tag%-naive.*}"
+  base="$repo/download/$tag"
+  info "下载 kinmeic/forwardproxy $tag ($ARCH)..."
+  curl --proto '=https' -fsSL --retry 3 --max-filesize 4194304 "$base/SHA256SUMS" -o "$dir/SHA256SUMS"
+  checksum="$(awk -v asset="$asset" '$2 == asset || $2 == "*" asset { print $1 }' "$dir/SHA256SUMS")"
+  [[ "$checksum" =~ ^[a-fA-F0-9]{64}$ ]] || die "缺少唯一有效的 Caddy SHA256"
+  curl --proto '=https' -fsSL --retry 3 --max-filesize 268435456 "$base/$asset" -o "$dir/$asset"
+  printf '%s  %s\n' "$checksum" "$dir/$asset" | sha256sum -c - || die "Caddy SHA256 校验失败"
+  [[ "$(tar -tzf "$dir/$asset")" == caddy ]] || die "Caddy 压缩包内容异常"
+  TMP_CADDY="$dir/caddy"
+  tar -xOzf "$dir/$asset" caddy > "$TMP_CADDY"
+  chmod 0755 "$TMP_CADDY"
+  verify_caddy
+}
+
+verify_caddy() {
+  local version
+  version="$("$TMP_CADDY" version | awk '{print $1}')"
+  [[ "$version" == "$CADDY_PIN" ]] || die "Caddy 版本与 $CADDY_PIN 不符"
+  "$TMP_CADDY" list-modules | grep -x 'http.handlers.forward_proxy' >/dev/null || die "缺少 forward_proxy 模块"
+  ok "已验证 $version + http.handlers.forward_proxy"
+}
+
+[[ "$CADDY_DECISION" != 3 ]] || die "用户中止安装"
+CADDY_METHOD=skip
+if [[ "$CADDY_DECISION" != skip ]]; then
+  CADDY_METHOD="${NAIVEPANEL_CADDY_METHOD:-}"
+  if [[ -z "$CADDY_METHOD" ]]; then
+    echo "定制 Caddy 来源："
+    echo "  1) 下载 kinmeic/forwardproxy 最新预编译版（默认）"
+    echo "  2) 本地 xcaddy 编译"
+    read -rp "请选择 [1]: " CADDY_METHOD
+  fi
+  case "${CADDY_METHOD:-1}" in
+    1|release) CADDY_METHOD=release; download_caddy_release ;;
+    2|source) CADDY_METHOD=source ;;
+    *) die "无效的 Caddy 来源" ;;
+  esac
+fi
+
+if [[ "$PANEL_INSTALL_METHOD" == "source" || "$CADDY_METHOD" == source ]]; then
   read -rp "Go 模块代理 [${GOPROXY_DEFAULT}]: " GOPROXY
   GOPROXY="${GOPROXY:-$GOPROXY_DEFAULT}"
   CURRENT_GO=""
@@ -429,7 +477,7 @@ if [[ "$PANEL_INSTALL_METHOD" == "source" || "$CADDY_DECISION" != "skip" ]]; the
   export GOPROXY
   export PATH="$PATH:/usr/local/go/bin:/root/go/bin"
 else
-  info "将下载预编译面板并沿用现有 Caddy，跳过 Go 安装"
+  info "无需本地编译，跳过 Go 安装"
 fi
 
 case "$CADDY_DECISION" in
@@ -438,17 +486,17 @@ case "$CADDY_DECISION" in
     CADDY_NEWLY_INSTALLED=0
     if [[ "$CADDY_DECISION" == "2" ]]; then
       info "重新安装官方 Caddy..."
-      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+      curl --proto '=https' -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
         | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+      curl --proto '=https' -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
         > /etc/apt/sources.list.d/caddy-stable.list
       apt-get update -qq
       apt-get install -y -qq --reinstall caddy >/dev/null
     elif ! command -v caddy >/dev/null; then
       info "通过官方仓库安装 Caddy..."
-      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+      curl --proto '=https' -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
         | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-      curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+      curl --proto '=https' -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
         > /etc/apt/sources.list.d/caddy-stable.list
       apt-get update -qq
       apt-get install -y -qq caddy >/dev/null
@@ -489,31 +537,35 @@ fi
 if [[ "$CADDY_DECISION" == "skip" ]]; then
   ok "跳过 Caddy 编译与二进制覆盖，沿用现有 Caddy: $CADDY_BIN（$(cd / && "$CADDY_BIN" version 2>/dev/null | awk '{print $1, $2}')）"
 else
-  ensure_build_swap
-  info "安装 xcaddy ${XCADDY_VERSION}..."
-  go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
-  XCADDY="$(go env GOPATH)/bin/xcaddy"
-  [[ -x "$XCADDY" ]] || XCADDY="/root/go/bin/xcaddy"
-  [[ -x "$XCADDY" ]] || die "xcaddy 安装失败"
+  if [[ "$CADDY_METHOD" == source ]]; then
+    ensure_build_swap
+    info "安装 xcaddy ${XCADDY_VERSION}..."
+    go install "github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}"
+    XCADDY="$(go env GOPATH)/bin/xcaddy"
+    [[ -x "$XCADDY" ]] || XCADDY="/root/go/bin/xcaddy"
+    [[ -x "$XCADDY" ]] || die "xcaddy 安装失败"
 
-  info "编译定制 Caddy: ${CADDY_PIN} + forwardproxy(naive) ${FORWARDPROXY_PIN}（约 3-8 分钟）..."
-  BUILD_ARGS=(build "$CADDY_PIN" --with "github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@${FORWARDPROXY_PIN}")
-  TMP_CADDY="$(mktemp -d)/caddy"
-  (cd "$(dirname "$TMP_CADDY")" && "$XCADDY" "${BUILD_ARGS[@]}") \
-    || die "Caddy 编译失败。若刚改了版本组合，请先在本地试编译；也可用 NAIVEPANEL_FORWARDPROXY_PIN=naive 跟随分支 HEAD（需配合未发布的 caddy master）"
-  [[ -x "$TMP_CADDY" ]] || die "编译产物缺失: $TMP_CADDY"
+    info "编译定制 Caddy: ${CADDY_PIN} + forwardproxy(naive) ${FORWARDPROXY_PIN}（约 3-8 分钟）..."
+    BUILD_ARGS=(build "$CADDY_PIN" --with "github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@${FORWARDPROXY_PIN}")
+    TMP_CADDY="$INSTALL_TMP_DIR/caddy"
+    (cd "$(dirname "$TMP_CADDY")" && "$XCADDY" "${BUILD_ARGS[@]}") \
+      || die "Caddy 编译失败。若刚改了版本组合，请先在本地试编译；也可用 NAIVEPANEL_FORWARDPROXY_PIN=naive 跟随分支 HEAD（需配合未发布的 caddy master）"
+    [[ -x "$TMP_CADDY" ]] || die "编译产物缺失: $TMP_CADDY"
 
-  # 校验产物：版本号与 forward_proxy 模块都必须对上，避免装了不匹配的二进制
-  BUILT_VER="$("$TMP_CADDY" version 2>/dev/null | awk '{print $1}')"
-  [[ "$BUILT_VER" == "$CADDY_PIN" ]] || die "编译出的 Caddy 版本为 ${BUILT_VER}，与钉住的 ${CADDY_PIN} 不符"
-  "$TMP_CADDY" list-modules | grep -qx 'http.handlers.forward_proxy' \
-    || die "编译产物缺少 http.handlers.forward_proxy 模块"
-  ok "产物校验通过: ${BUILT_VER} + http.handlers.forward_proxy"
+    verify_caddy
+  fi
 
   # 备份官方二进制（仅首次），然后用定制构建直接覆盖官方路径
+  CADDY_BIN="$(readlink -f "$CADDY_BIN")"
   [[ -f "${CADDY_BIN}.official" ]] || cp -a "$CADDY_BIN" "${CADDY_BIN}.official"
-  install -m 0755 "$TMP_CADDY" "$CADDY_BIN"
-  rm -rf "$(dirname "$TMP_CADDY")"
+  staged_caddy="$(mktemp "$CADDY_BIN.tmp.XXXXXX")"
+  install -m 0755 "$TMP_CADDY" "$staged_caddy"
+  mv -f "$staged_caddy" "$CADDY_BIN"
+  if [[ "$CADDY_METHOD" == release ]]; then
+    record="$(mktemp "$CADDY_BIN.naivepanel.XXXXXX")"
+    printf '%s %s\n' "$CADDY_RELEASE_TAG" "$(sha256sum "$CADDY_BIN" | awk '{print $1}')" > "$record"
+    mv -f "$record" "$CADDY_BIN.naivepanel"
+  fi
   ok "定制 Caddy 已覆盖官方二进制 $CADDY_BIN（原版备份于 ${CADDY_BIN}.official）"
 
   # 锁定官方包，防止 apt 升级把定制二进制覆盖回去（caddy 若为二进制自装、非 apt 包则跳过）；清理旧方案的 drop-in（如有）
@@ -525,13 +577,12 @@ fi
 
 # ---------- 6. 部署面板 ----------
 # Release 下载和后续配置编辑共用临时目录，退出时自动清理。
-INSTALL_TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$INSTALL_TMP_DIR"' EXIT
+
 
 install_release_binary() {
   local tag="${NAIVEPANEL_RELEASE_TAG:-}" latest_url asset base_url release_dir archive checksum archive_listing binary_version staged_bin
   if [[ -z "$tag" ]]; then
-    latest_url="$(curl -fsSL --retry 3 --retry-delay 2 -o /dev/null -w '%{url_effective}' \
+    latest_url="$(curl --proto '=https' -fsSL --retry 3 --retry-delay 2 -o /dev/null -w '%{url_effective}' \
       "https://github.com/kinmeic/NaivePanel/releases/latest")" \
       || die "无法查询 GitHub 最新 Release（请检查网络或设置 NAIVEPANEL_RELEASE_TAG）"
     [[ "$latest_url" =~ ^https://github\.com/kinmeic/NaivePanel/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9][A-Za-z0-9.-]*)?)$ ]] \
@@ -548,9 +599,9 @@ install_release_binary() {
   archive="${release_dir}/${asset}"
 
   info "下载 NaivePanel ${tag} 预编译包 (${ARCH})..."
-  curl -fsSL --retry 3 --retry-delay 2 "${base_url}/${asset}" -o "$archive" \
+  curl --proto '=https' -fsSL --retry 3 --retry-delay 2 "${base_url}/${asset}" -o "$archive" \
     || die "Release 预编译包下载失败: ${asset}"
-  curl -fsSL --retry 3 --retry-delay 2 "${base_url}/SHA256SUMS" -o "${release_dir}/SHA256SUMS" \
+  curl --proto '=https' -fsSL --retry 3 --retry-delay 2 "${base_url}/SHA256SUMS" -o "${release_dir}/SHA256SUMS" \
     || die "Release SHA256SUMS 下载失败"
   checksum="$(awk -v asset="$asset" '$2 == asset || $2 == "*" asset { print $1 }' "${release_dir}/SHA256SUMS")"
   [[ "$checksum" =~ ^[a-fA-F0-9]{64}$ ]] || die "SHA256SUMS 中缺少 ${asset} 的唯一有效校验值"

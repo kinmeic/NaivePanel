@@ -25,6 +25,29 @@
   </div>
 
   <div class="card">
+    <h3>{{icon "package"}}Caddy 信息</h3>
+    <p>Caddy：<code>{{or .Data.Caddy.Version "未知"}}</code></p>
+    <p>forwardproxy：<code>{{or .Data.Caddy.ForwardProxy "未知"}}</code></p>
+    <div class="actions">
+      <form method="post" action="{{.Base}}/settings/caddy/check">
+        <input type="hidden" name="_csrf" value="{{.CSRF}}">
+        <button type="submit" class="btn">{{icon "refresh-cw"}}检查更新</button>
+      </form>
+      <form method="post" action="{{.Base}}/settings/caddy/update" data-confirm="将使用 kinmeic/forwardproxy 最新预编译版替换 Caddy，可能移除其他自编译模块。配置验证后会重启服务，面板连接将短暂中断。继续？">
+        <input type="hidden" name="_csrf" value="{{.CSRF}}">
+        <button type="submit" class="primary" data-async-operation data-service-label="Caddy" data-operation-name="更新" data-progress-target="caddy-update-progress" {{if not .Data.Caddy.Version}}disabled{{end}}>{{icon "download"}}立即更新</button>
+      </form>
+    </div>
+    <div id="caddy-update-progress" class="operation-progress hidden" role="status" aria-live="polite">
+      <div class="operation-progress-head"><span class="spinner" aria-hidden="true"></span><strong data-operation-title></strong></div>
+      <div class="operation-progress-track"><span data-operation-bar></span></div>
+      <p data-operation-message></p>
+    </div>
+    <p>程序：<code class="path-code">{{.Data.CaddyBin}}</code></p>
+    <p class="muted">从 kinmeic/forwardproxy 下载，校验 SHA256 和现有配置后重启 Caddy。启动失败时自动回滚。</p>
+  </div>
+
+  <div class="card">
     <h3>{{icon "cpu"}}AgentCore 信息</h3>
     {{if .Data.Agent.Installed}}
       <p>版本：{{if .Data.Agent.Version}}<code>{{.Data.Agent.Version}}</code>{{else}}<span class="muted">未知</span>{{end}}</p>
@@ -84,7 +107,7 @@
       </label>
       <button type="submit" class="btn">{{icon "save"}}保存设置</button>
     </form>
-    <p class="muted">此通用镜像设置用于 NaivePanel、BypassCore、AgentCore 和 Geo 数据的 GitHub 下载。</p>
+    <p class="muted">此通用镜像设置用于 NaivePanel、Caddy、BypassCore、AgentCore 和 Geo 数据的 GitHub 下载。发布信息与校验文件仍从 GitHub 直接获取。</p>
   </div>
 </div>
 {{end}}

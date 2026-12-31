@@ -1,22 +1,19 @@
 package bypasscore
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kinmeic/NaivePanel/internal/release"
 )
 
 const (
@@ -67,7 +64,11 @@ func LatestRelease(mirror string) (*ghRelease, error) {
 	}
 	// Apply mirror prefix to asset URLs (release page URL rewrite).
 	if mirror != "" {
+		// Keep checksums independent of the configured mirror.
 		for i := range rel.Assets {
+			if rel.Assets[i].Name == "SHA256SUMS" {
+				continue
+			}
 			rel.Assets[i].URL = mirrorRewrite(mirror, rel.Assets[i].URL)
 		}
 	}
@@ -198,62 +199,11 @@ func sha256ForAsset(sums []byte, filename string) (string, error) {
 // downloadAndExtract fetches a .tar.gz containing a single binary, verifies
 // its sha256 against wantHex, and installs it atomically to dest with 0755.
 func downloadAndExtract(url, wantHex, dest string) error {
-	resp, err := httpClient.Get(url)
-	if err != nil {
-		return fmt.Errorf("下载失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("下载返回 %d", resp.StatusCode)
-	}
-	// 压缩包体积上限，防异常大包耗尽磁盘。
-	blob, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
-	if err != nil {
-		return fmt.Errorf("读取下载内容失败: %w", err)
-	}
-	sum := sha256.Sum256(blob)
-	if got := hex.EncodeToString(sum[:]); got != wantHex {
-		return fmt.Errorf("SHA256 校验失败（期望 %s，实际 %s），已中止安装", wantHex, got)
-	}
-	gz, err := gzip.NewReader(bytes.NewReader(blob))
+	tmp, _, err := release.Stage(httpClient, url, wantHex, dest, "bypasscore", "")
 	if err != nil {
 		return err
 	}
-	tr := tar.NewReader(gz)
-	var bin io.Reader
-	found := false
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if hdr.Typeflag == tar.TypeReg && strings.HasPrefix(filepath.Base(hdr.Name), "bypasscore") {
-			bin = tr
-			found = true
-			break
-		}
-	}
-	if !found {
-		return fmt.Errorf("压缩包内未找到 bypasscore 二进制")
-	}
-	tmp := dest + ".new"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
-	if err != nil {
-		return err
-	}
-	// 解压上限，防 gzip bomb。
-	if _, err := io.Copy(f, io.LimitReader(bin, 512<<20)); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
+	defer os.Remove(tmp)
 	return os.Rename(tmp, dest)
 }
 

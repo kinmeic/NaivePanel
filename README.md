@@ -102,16 +102,14 @@ sudo bash install.sh
 
 ```bash
 curl -fL https://raw.githubusercontent.com/kinmeic/NaivePanel/main/install.sh -o install.sh
-sudo env NAIVEPANEL_INSTALL_METHOD=release bash install.sh
+sudo env NAIVEPANEL_INSTALL_METHOD=release NAIVEPANEL_CADDY_METHOD=release bash install.sh
 ```
 
 脚本会下载最新 Release，并校验预编译包。若已克隆仓库并希望从源码构建，运行 `sudo bash install.sh`，在安装方式处选择 1。
 
-脚本会交互询问域名/面板路径/管理员账号密码，以及面板二进制来源（当前源码构建或下载 GitHub
-最新 Release；下载时会校验 `SHA256SUMS` 并检查二进制版本）。随后检测并安装官方 Caddy，按需用
-xcaddy 编译含 `klzgrad/forwardproxy@naive` 的定制 Caddy（默认 Caddy v2.11.7 + 该分支已钉提交，
-版本变量与覆盖方式见脚本头部），最后部署面板并生成初始配置。只有构建面板源码或编译定制 Caddy
-时才安装 Go；选择预编译面板并沿用已有 Caddy 时会跳过 Go 安装。
+需要安装定制 Caddy 时，默认下载 [kinmeic/forwardproxy 最新 Release](https://github.com/kinmeic/forwardproxy/releases)，校验 SHA256、Caddy 版本和 forward_proxy 模块。也可选本地编译（`NAIVEPANEL_CADDY_METHOD=source`）。已有定制 Caddy 默认保留。面板与 Caddy 都无需编译时跳过 Go 安装。
+
+在「应用管理 → Caddy」可查看版本、检查更新或切换到最新预编译版。脚本和面板安装的版本以二进制哈希匹配发布标签。其他构建按 Go 模块信息显示，缺少版本信息时显示未知。更新前确认预编译版包含所需模块，服务重启会短暂中断连接。若校验配置失败会取消替换，若重启失败会尝试恢复旧版。配置镜像后仍需能直连 GitHub 获取发布信息和校验文件。
 
 安装完成后访问 `https://<域名>/<面板路径>/` 登录（路径仅显示一次，请保存）。
 
@@ -128,8 +126,7 @@ xcaddy 编译含 `klzgrad/forwardproxy@naive` 的定制 Caddy（默认 Caddy v2.
     --with github.com/caddyserver/forwardproxy=github.com/klzgrad/forwardproxy@v0.0.0-20261006113151-c096d6a00cb2
   ```
 
-  > 版本说明：Caddy 用最新稳定版 **v2.11.7**（已包含迄今全部安全公告的修复，如
-  > CVE-2026-55458 / CVE-2026-52844~52846 / CVE-2026-45692 / CVE-2026-45135 / CVE-2026-30852 等）。
+  > 以下说明适用于脚本固定的本地编译组合。
   > forwardproxy 源为 `klzgrad/forwardproxy` 的 **naive 分支**，钉在上述提交
   > （= 该仓库 tag `v2.11.7-naive`）：仓库 module path 无 `/v2`，Go 不接受 `@v2.11.7-naive`
   > 这类 tag，只能用伪版本号；而 naive 分支当前 HEAD 依赖未发布 caddy master 的

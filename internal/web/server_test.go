@@ -192,11 +192,11 @@ func TestUpdatedPagesRenderExpectedControls(t *testing.T) {
 		t.Fatalf("BypassCore information card is not beside panel information:\n%s", settingsHTML)
 	}
 	for _, want := range []string{
-		"<h1>应用管理</h1>", "版本：<code>v1.2.3</code>",
+		"<h1>应用管理</h1>", "Caddy 信息", "/manage-test/settings/caddy/check", "/manage-test/settings/caddy/update", "caddy-update-progress", "版本：<code>v1.2.3</code>",
 		`/manage-test/bypasscore/update/check`, "检查更新", "立即更新",
 		">更新设置</h3>", `/manage-test/settings/update`,
 		`value="https://mirror.example.com"`,
-		"此通用镜像设置用于 NaivePanel、BypassCore、AgentCore 和 Geo 数据",
+		"此通用镜像设置用于 NaivePanel、Caddy、BypassCore、AgentCore 和 Geo 数据",
 	} {
 		if !strings.Contains(settingsHTML, want) {
 			t.Fatalf("application management is missing %q:\n%s", want, settingsHTML)

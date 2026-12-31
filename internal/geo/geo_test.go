@@ -44,9 +44,12 @@ func geoTestServer(t *testing.T, files map[string][]byte, badSum string) *httpte
 
 func withGeoTestClient(t *testing.T, server *httptest.Server) {
 	t.Helper()
+	oldURL := baseURL
+	baseURL = server.URL
 	old := client
 	client = server.Client()
 	t.Cleanup(func() {
+		baseURL = oldURL
 		client = old
 		server.Close()
 	})

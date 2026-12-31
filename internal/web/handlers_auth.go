@@ -9,16 +9,8 @@ import (
 	"github.com/kinmeic/NaivePanel/internal/auth"
 )
 
-// dummyPassHash is a valid argon2id hash of a non-password. Login verifies
-// against it when the username is wrong so the response time does not
-// reveal whether the account exists.
-var dummyPassHash = func() string {
-	h, err := auth.HashPassword("dummy-password-for-constant-time-login")
-	if err != nil {
-		panic(err)
-	}
-	return h
-}()
+// Bound concurrent 64 MiB Argon2 allocations on small servers.
+var loginSlot = make(chan struct{}, 1)
 
 // handleLoginGET shows the login form.
 func (s *Server) handleLoginGET(w http.ResponseWriter, r *http.Request) {
@@ -32,9 +24,21 @@ func (s *Server) handleLoginGET(w http.ResponseWriter, r *http.Request) {
 // handleLoginPOST verifies username + password, then either completes login
 // or moves to the TOTP second step.
 func (s *Server) handleLoginPOST(w http.ResponseWriter, r *http.Request) {
-	user := r.FormValue("username")
-	pass := r.FormValue("password")
-	key := user + "|" + clientIP(r)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "登录请求无效", 400)
+		return
+	}
+	user := r.PostFormValue("username")
+	pass := r.PostFormValue("password")
+	key := clientIP(r)
+	select {
+	case loginSlot <- struct{}{}:
+		defer func() { <-loginSlot }()
+	default:
+		http.Error(w, "登录验证繁忙，请稍后重试", http.StatusTooManyRequests)
+		return
+	}
 	if !s.Limiter.Allow(key) {
 		s.render(w, r, "login", "登录", map[string]any{"Error": "失败次数过多，请 15 分钟后再试"})
 		return
@@ -43,9 +47,6 @@ func (s *Server) handleLoginPOST(w http.ResponseWriter, r *http.Request) {
 	// timing does not disclose whether the username exists.
 	hash := s.Cfg.GetAdminPassHash()
 	userOK := subtleStringEq(user, s.Cfg.AdminUser)
-	if !userOK {
-		hash = dummyPassHash
-	}
 	passOK := auth.VerifyPassword(pass, hash)
 	if !userOK || !passOK {
 		s.Limiter.Fail(key)

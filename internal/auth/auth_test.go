@@ -69,3 +69,24 @@ func TestLimiter(t *testing.T) {
 		t.Fatal("success should clear lockout")
 	}
 }
+
+func TestLimiterExpiresPartialFailures(t *testing.T) {
+	l := NewLimiter(2, time.Minute)
+	l.Fail("test")
+	l.fails["test"].expires = time.Now().Add(-time.Second)
+	if !l.Allow("test") {
+		t.Fatal("expired counter blocked login")
+	}
+	l.Fail("test")
+	if !l.Allow("test") {
+		t.Fatal("expired failure counted")
+	}
+}
+
+func TestInvalidPasswordParameters(t *testing.T) {
+	for _, params := range []string{"m=65536,t=0,p=4", "m=65536,t=3,p=0", "m=999999999,t=3,p=4"} {
+		if VerifyPassword("x", "$argon2id$v=19$"+params+"$YWJjZGVmZ2g$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") {
+			t.Fatal("invalid parameters accepted")
+		}
+	}
+}

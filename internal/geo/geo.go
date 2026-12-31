@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const baseURL = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
+var baseURL = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
 
 // Files are the geodata files managed by the panel.
 var Files = []string{"geoip.dat", "geosite.dat"}
@@ -188,7 +188,7 @@ func Update(dir, mirror string) error {
 		}
 	}()
 	for _, name := range Files {
-		sumData, err := download(url(mirror, name+".sha256sum"), 1<<20)
+		sumData, err := download(url("", name+".sha256sum"), 1<<20)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
